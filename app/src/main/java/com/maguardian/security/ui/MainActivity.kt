@@ -621,6 +621,9 @@ class MainActivity : AppCompatActivity() {
             input.setSelection(input.text.length)
         }
 
+        val blockedCount = PrefsHelper.getBlockedNumbers(this).size
+        val blockedButtonText = if (blockedCount > 0) "Bloqueados ($blockedCount)" else "Bloqueados"
+
         android.app.AlertDialog.Builder(this)
             .setTitle("📋 Denunciar Número")
             .setMessage("O número será bloqueado localmente e reportado para a lista comunitária, protegendo todos os usuários do M&A Guardian.")
@@ -644,7 +647,40 @@ class MainActivity : AppCompatActivity() {
                     Toast.LENGTH_LONG
                 ).show()
             }
+            .setNeutralButton(blockedButtonText) { _, _ ->
+                showBlockedNumbersDialog()
+            }
             .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun showBlockedNumbersDialog() {
+        val blocked = PrefsHelper.getBlockedNumbers(this).sorted()
+        if (blocked.isEmpty()) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Números bloqueados")
+                .setMessage("Nenhum número bloqueado manualmente no momento.")
+                .setPositiveButton("Fechar", null)
+                .show()
+            return
+        }
+
+        val items = blocked.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Toque para desbloquear")
+            .setItems(items) { _, which ->
+                val selected = items[which]
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Desbloquear número")
+                    .setMessage("Deseja desbloquear $selected para voltar a receber ligações deste número?")
+                    .setPositiveButton("Desbloquear") { _, _ ->
+                        PrefsHelper.unblockNumber(this, selected)
+                        Toast.makeText(this, "✅ Número $selected desbloqueado", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+            .setNegativeButton("Fechar", null)
             .show()
     }
 
