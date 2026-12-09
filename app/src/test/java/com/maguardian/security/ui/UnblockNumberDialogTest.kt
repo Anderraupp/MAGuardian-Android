@@ -5,6 +5,10 @@ import android.app.Application
 import android.content.DialogInterface
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.ListView
+import android.widget.TextView
 import com.maguardian.security.R
 import com.maguardian.security.util.PrefsHelper
 import org.junit.Assert.*
@@ -27,6 +31,20 @@ class UnblockNumberDialogTest {
         val ctx = RuntimeEnvironment.getApplication()
         ctx.getSharedPreferences("maguardian_prefs", 0).edit().clear().commit()
         PrefsHelper.setSubscriptionActive(ctx, true)
+    }
+
+    private fun descendants(view: View): List<View> =
+        listOf(view) + if (view is ViewGroup)
+            (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) }
+        else emptyList()
+
+    private fun openBlockedDialog(activity: MainActivity): AlertDialog {
+        activity.findViewById<View>(R.id.btnReportNumber).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        ShadowAlertDialog.getLatestAlertDialog()
+            .getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        return ShadowAlertDialog.getLatestAlertDialog()
     }
 
     @Test fun showsEmptyMessageWhenNoNumberIsBlocked() {
@@ -58,7 +76,7 @@ class UnblockNumberDialogTest {
         }
     }
 
-    @Test fun listsBlockedNumbersAndUnblocksOnlySelectedAfterConfirmation() {
+    @Test fun searchesBlockedNumbersByPartialFormattedAndMissingQueriesAndUnblocksSelected() {
         val ctx = RuntimeEnvironment.getApplication()
         PrefsHelper.blockNumber(ctx, "+5545999123456")
         PrefsHelper.blockNumber(ctx, "04141022517")
@@ -71,38 +89,73 @@ class UnblockNumberDialogTest {
             shadowOf(Looper.getMainLooper()).idle()
 
             val reportDialog = ShadowAlertDialog.getLatestAlertDialog()
-            val neutral = reportDialog.getButton(DialogInterface.BUTTON_NEUTRAL)
-            assertEquals("Bloqueados (2)", neutral.text.toString())
-
-            neutral.performClick()
+            assertEquals(
+                "Bloqueados (2)",
+                reportDialog.getButton(DialogInterface.BUTTON_NEUTRAL).text.toString()
+            )
+            reportDialog.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
             shadowOf(Looper.getMainLooper()).idle()
 
             val listDialog = ShadowAlertDialog.getLatestAlertDialog()
-            val shadowList = shadowOf(listDialog)
-            assertEquals("Toque para desbloquear", shadowList.title.toString())
-            assertEquals(listOf("4141022517", "45999123456"), shadowList.items.map { it.toString() })
+            val customView = shadowOf(listDialog).view
+            val views = descendants(customView)
+            val searchInput = views.filterIsInstance<EditText>().single()
+            val listView = views.filterIsInstance<ListView>().single()
+            val statusView = views.filterIsInstance<TextView>()
+                .first { it !is EditText && it.text.toString().contains("desbloquear") }
 
-            // Tap first item -> cancel keeps it blocked
-            shadowList.clickOnItem(0)
+            // Initial list shows both sorted numbers
+            assertEquals(2, listView.adapter.count)
+            assertEquals("4141022517", listView.adapter.getItem(0))
+            assertEquals("45999123456", listView.adapter.getItem(1))
+
+            // Search by partial digits
+            searchInput.setText("3456")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, listView.adapter.count)
+            assertEquals("45999123456", listView.adapter.getItem(0))
+            assertTrue(statusView.text.toString().contains("1 número(s) encontrado(s)"))
+
+            // Search with +55 and punctuation finds exact blocked number
+            searchInput.setText("+55 (41) 4102-2517")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, listView.adapter.count)
+            assertEquals("4141022517", listView.adapter.getItem(0))
+            assertEquals(
+                "Número bloqueado — toque abaixo para desbloquear",
+                statusView.text.toString()
+            )
+
+            // Search non-blocked number shows not found
+            searchInput.setText("11988887777")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, listView.adapter.count)
+            assertEquals(
+                "Número não encontrado na lista de bloqueados.",
+                statusView.text.toString()
+            )
+
+            // Filter again and tap to cancel, then confirm unblock
+            searchInput.setText("2517")
+            shadowOf(Looper.getMainLooper()).idle()
+            listView.performItemClick(listView.adapter.getView(0, null, listView), 0, 0)
             shadowOf(Looper.getMainLooper()).idle()
             val cancelDialog = ShadowAlertDialog.getLatestAlertDialog()
             assertEquals("Desbloquear número", shadowOf(cancelDialog).title.toString())
             cancelDialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(PrefsHelper.isNumberBlocked(ctx, "+554141022517"))
-            assertTrue(PrefsHelper.isNumberBlocked(ctx, "+5545999123456"))
 
-            // Open again -> confirm unblocks only the chosen number
-            activity.findViewById<View>(R.id.btnReportNumber).performClick()
+            val reopen = openBlockedDialog(activity)
+            val reopenViews = descendants(shadowOf(reopen).view)
+            reopenViews.filterIsInstance<EditText>().single().setText("2517")
             shadowOf(Looper.getMainLooper()).idle()
+            val reopenList = reopenViews.filterIsInstance<ListView>().single()
+            reopenList.performItemClick(reopenList.adapter.getView(0, null, reopenList), 0, 0)
+            shadowOf(Looper.getMainLooper()).idle()
+
             ShadowAlertDialog.getLatestAlertDialog()
-                .getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
-            shadowOf(Looper.getMainLooper()).idle()
-            shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0)
-            shadowOf(Looper.getMainLooper()).idle()
-
-            val confirmDialog: AlertDialog = ShadowAlertDialog.getLatestAlertDialog()
-            confirmDialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                .getButton(DialogInterface.BUTTON_POSITIVE).performClick()
             shadowOf(Looper.getMainLooper()).idle()
 
             assertFalse(PrefsHelper.isNumberBlocked(ctx, "+554141022517"))
