@@ -417,21 +417,28 @@ object PrefsHelper {
     }
 
     fun getBlockedNumbers(ctx: Context): Set<String> =
-        prefs(ctx).getStringSet(KEY_BLOCKED_NUMBERS, emptySet()) ?: emptySet()
+        prefs(ctx).getStringSet(KEY_BLOCKED_NUMBERS, emptySet())?.toSet() ?: emptySet()
 
     fun blockNumber(ctx: Context, number: String) {
         val normalized = normalizeForBlock(number)
         if (normalized.isBlank()) return
         val current = getBlockedNumbers(ctx).toMutableSet()
         current.add(normalized)
-        prefs(ctx).edit().putStringSet(KEY_BLOCKED_NUMBERS, current).apply()
+        prefs(ctx).edit().putStringSet(KEY_BLOCKED_NUMBERS, current).commit()
     }
 
     fun unblockNumber(ctx: Context, number: String) {
         val normalized = normalizeForBlock(number)
+        if (normalized.isBlank()) return
+        val editor = prefs(ctx).edit()
         val current = getBlockedNumbers(ctx).toMutableSet()
         current.remove(normalized)
-        prefs(ctx).edit().putStringSet(KEY_BLOCKED_NUMBERS, current).apply()
+        editor.putStringSet(KEY_BLOCKED_NUMBERS, current)
+        val community = getCommunityBlocks(ctx).toMutableSet()
+        if (community.remove(normalized)) {
+            editor.putStringSet(KEY_COMMUNITY_BLOCKS, community)
+        }
+        editor.commit()
     }
 
     /**

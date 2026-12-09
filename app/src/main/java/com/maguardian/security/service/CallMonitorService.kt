@@ -272,8 +272,8 @@ class CallMonitorService : Service() {
             val blockIntent = PendingIntent.getBroadcast(
                 this,
                 number.hashCode(),
-                Intent(BlockCallReceiver.ACTION_BLOCK_NUMBER).apply {
-                    setPackage(packageName)
+                Intent(this, BlockCallReceiver::class.java).apply {
+                    action = BlockCallReceiver.ACTION_BLOCK_NUMBER
                     putExtra(BlockCallReceiver.EXTRA_NUMBER, number)
                 },
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

@@ -655,8 +655,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showBlockedNumbersDialog() {
-        val blocked = PrefsHelper.getBlockedNumbers(this).sorted()
-        if (blocked.isEmpty()) {
+        val manualBlocked = PrefsHelper.getBlockedNumbers(this).sorted()
+        val communityBlocked = PrefsHelper.getCommunityBlocks(this).sorted()
+        if (manualBlocked.isEmpty() && communityBlocked.isEmpty()) {
             android.app.AlertDialog.Builder(this)
                 .setTitle("Números bloqueados")
                 .setMessage("Nenhum número bloqueado manualmente no momento.")
@@ -665,52 +666,114 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val allSearchable = (manualBlocked + communityBlocked).distinct().sorted()
         val density = resources.displayMetrics.density
         val padH = (20 * density).toInt()
         val padV = (12 * density).toInt()
 
-        val container = android.widget.LinearLayout(this).apply {
+        val dialogBuilder = android.app.AlertDialog.Builder(this)
+            .setTitle("Números bloqueados")
+            .setNegativeButton("Fechar", null)
+        val dialogCtx = dialogBuilder.context
+
+        val container = android.widget.LinearLayout(dialogCtx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(padH, padV, padH, 0)
         }
 
-        val searchInput = android.widget.EditText(this).apply {
+        val searchInput = android.widget.EditText(dialogCtx).apply {
             hint = "Digite o número para procurar"
             inputType = android.text.InputType.TYPE_CLASS_PHONE
             isSingleLine = true
         }
 
-        val statusView = TextView(this).apply {
+        val statusView = TextView(dialogCtx).apply {
             textSize = 13f
             setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
         }
 
-        val filtered = blocked.toMutableList()
-        val adapter = android.widget.ArrayAdapter(
-            this,
-            android.R.layout.simple_list_item_1,
-            filtered
-        )
-        val listView = android.widget.ListView(this).apply {
-            this.adapter = adapter
+        val rowsContainer = android.widget.LinearLayout(dialogCtx).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+        }
+
+        val scrollView = android.widget.ScrollView(dialogCtx).apply {
+            addView(
+                rowsContainer,
+                android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
             layoutParams = android.widget.LinearLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                (260 * density).toInt()
             )
+        }
+
+        var activeDialog: android.app.AlertDialog? = null
+
+        fun renderRows(numbers: List<String>) {
+            rowsContainer.removeAllViews()
+            numbers.forEachIndexed { index, num ->
+                val row = TextView(dialogCtx).apply {
+                    text = num
+                    textSize = 16f
+                    minHeight = (48 * density).toInt()
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding((8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt())
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        activeDialog?.dismiss()
+                        android.app.AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Desbloquear número")
+                            .setMessage("Deseja desbloquear $num para voltar a receber ligações deste número?")
+                            .setPositiveButton("Desbloquear") { _, _ ->
+                                PrefsHelper.unblockNumber(this@MainActivity, num)
+                                Toast.makeText(this@MainActivity, "✅ Número $num desbloqueado", Toast.LENGTH_SHORT).show()
+                            }
+                            .setNegativeButton("Cancelar", null)
+                            .show()
+                    }
+                }
+                rowsContainer.addView(
+                    row,
+                    android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
+                if (index < numbers.lastIndex) {
+                    val divider = View(dialogCtx).apply {
+                        setBackgroundColor(0x33888888)
+                    }
+                    rowsContainer.addView(
+                        divider,
+                        android.widget.LinearLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            (1 * density).toInt().coerceAtLeast(1)
+                        )
+                    )
+                }
+            }
         }
 
         fun updateFilter(query: String) {
             val digits = query.filter { it.isDigit() }
             val normalizedQuery = PrefsHelper.normalizeForBlock(query)
-            filtered.clear()
             if (digits.isEmpty()) {
-                filtered.addAll(blocked)
-                statusView.text = "Toque em um número para desbloquear (${blocked.size})"
+                val initialList = if (manualBlocked.isNotEmpty()) manualBlocked else allSearchable
+                renderRows(initialList)
+                statusView.text = if (manualBlocked.isNotEmpty()) {
+                    "Toque em um número para desbloquear (${manualBlocked.size})"
+                } else {
+                    "Digite o número para verificar ou desbloquear (${allSearchable.size})"
+                }
             } else {
-                val matches = blocked.filter { num ->
+                val matches = allSearchable.filter { num ->
                     num.contains(digits) || (normalizedQuery.isNotEmpty() && num.contains(normalizedQuery))
                 }
-                filtered.addAll(matches)
+                renderRows(matches)
                 statusView.text = when {
                     matches.isEmpty() -> "Número não encontrado na lista de bloqueados."
                     digits in matches || (normalizedQuery.isNotEmpty() && normalizedQuery in matches) ->
@@ -718,7 +781,6 @@ class MainActivity : AppCompatActivity() {
                     else -> "${matches.size} número(s) encontrado(s) — toque para desbloquear"
                 }
             }
-            adapter.notifyDataSetChanged()
         }
 
         updateFilter("")
@@ -732,27 +794,9 @@ class MainActivity : AppCompatActivity() {
 
         container.addView(searchInput)
         container.addView(statusView)
-        container.addView(listView)
+        container.addView(scrollView)
 
-        val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle("Números bloqueados")
-            .setView(container)
-            .setNegativeButton("Fechar", null)
-            .show()
-
-        listView.setOnItemClickListener { _, _, position, _ ->
-            val selected = filtered.getOrNull(position) ?: return@setOnItemClickListener
-            dialog.dismiss()
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Desbloquear número")
-                .setMessage("Deseja desbloquear $selected para voltar a receber ligações deste número?")
-                .setPositiveButton("Desbloquear") { _, _ ->
-                    PrefsHelper.unblockNumber(this, selected)
-                    Toast.makeText(this, "✅ Número $selected desbloqueado", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("Cancelar", null)
-                .show()
-        }
+        activeDialog = dialogBuilder.setView(container).show()
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
