@@ -56,7 +56,8 @@ class UnblockNumberDialogTest {
             .filterIsInstance<TextView>()
     }
 
-    @Test fun showsEmptyMessageWhenNoNumberIsBlocked() {
+    @Test fun showsEmptyMessageAndAllowsDirectNumberReleaseWhenNoNumberIsBlocked() {
+        val ctx = RuntimeEnvironment.getApplication()
         val controller = Robolectric.buildActivity(MainActivity::class.java).create().start()
         try {
             val activity = controller.get()
@@ -74,12 +75,22 @@ class UnblockNumberDialogTest {
 
             val emptyDialog = ShadowAlertDialog.getLatestAlertDialog()
             assertNotSame(reportDialog, emptyDialog)
-            val shadowEmpty = shadowOf(emptyDialog)
-            assertEquals("Números bloqueados", shadowEmpty.title.toString())
-            assertEquals(
-                "Nenhum número bloqueado manualmente no momento.",
-                shadowEmpty.message.toString()
-            )
+            val views = descendants(shadowOf(emptyDialog).view)
+            val statusView = views.filterIsInstance<TextView>()
+                .first { it !is EditText && it.text.toString().contains("Nenhum número") }
+            assertTrue(statusView.text.toString().contains("Nenhum número bloqueado manualmente"))
+            assertTrue(rowViews(emptyDialog).isEmpty())
+
+            // Typing a number lets the user explicitly release it even if not in blocked_numbers
+            views.filterIsInstance<EditText>().single().setText("+55045999123456")
+            shadowOf(Looper.getMainLooper()).idle()
+            val releaseRow = rowViews(emptyDialog).single()
+            assertEquals("Liberar 45999123456 para receber ligações", releaseRow.text.toString())
+
+            releaseRow.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(PrefsHelper.isNumberAllowed(ctx, "+5545999123456"))
+            assertTrue(PrefsHelper.isNumberAllowed(ctx, "+5501545999123456"))
         } finally {
             controller.stop().destroy()
         }
@@ -130,10 +141,13 @@ class UnblockNumberDialogTest {
                 statusView.text.toString()
             )
 
-            // Search non-blocked number shows not found
+            // Search non-blocked number shows not found + direct release option
             searchInput.setText("11988887777")
             shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(rowViews(listDialog).isEmpty())
+            assertEquals(
+                listOf("Liberar 11988887777 para receber ligações"),
+                rowViews(listDialog).map { it.text.toString() }
+            )
             assertEquals(
                 "Número não encontrado na lista de bloqueados.",
                 statusView.text.toString()

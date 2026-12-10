@@ -657,15 +657,6 @@ class MainActivity : AppCompatActivity() {
     private fun showBlockedNumbersDialog() {
         val manualBlocked = PrefsHelper.getBlockedNumbers(this).sorted()
         val communityBlocked = PrefsHelper.getCommunityBlocks(this).sorted()
-        if (manualBlocked.isEmpty() && communityBlocked.isEmpty()) {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Números bloqueados")
-                .setMessage("Nenhum número bloqueado manualmente no momento.")
-                .setPositiveButton("Fechar", null)
-                .show()
-            return
-        }
-
         val allSearchable = (manualBlocked + communityBlocked).distinct().sorted()
         val density = resources.displayMetrics.density
         val padH = (20 * density).toInt()
@@ -682,7 +673,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val searchInput = android.widget.EditText(dialogCtx).apply {
-            hint = "Digite o número para procurar"
+            hint = "Digite o número para procurar ou liberar"
             inputType = android.text.InputType.TYPE_CLASS_PHONE
             isSingleLine = true
         }
@@ -712,18 +703,44 @@ class MainActivity : AppCompatActivity() {
 
         var activeDialog: android.app.AlertDialog? = null
 
+        fun addClickableRow(label: String, onClick: () -> Unit, addDivider: Boolean) {
+            val row = TextView(dialogCtx).apply {
+                text = label
+                textSize = 16f
+                minHeight = (48 * density).toInt()
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding((8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt())
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+            }
+            rowsContainer.addView(
+                row,
+                android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+            if (addDivider) {
+                val divider = View(dialogCtx).apply {
+                    setBackgroundColor(0x33888888)
+                }
+                rowsContainer.addView(
+                    divider,
+                    android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        (1 * density).toInt().coerceAtLeast(1)
+                    )
+                )
+            }
+        }
+
         fun renderRows(numbers: List<String>) {
             rowsContainer.removeAllViews()
             numbers.forEachIndexed { index, num ->
-                val row = TextView(dialogCtx).apply {
-                    text = num
-                    textSize = 16f
-                    minHeight = (48 * density).toInt()
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    setPadding((8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt())
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
+                addClickableRow(
+                    label = num,
+                    onClick = {
                         activeDialog?.dismiss()
                         android.app.AlertDialog.Builder(this@MainActivity)
                             .setTitle("Desbloquear número")
@@ -734,27 +751,9 @@ class MainActivity : AppCompatActivity() {
                             }
                             .setNegativeButton("Cancelar", null)
                             .show()
-                    }
-                }
-                rowsContainer.addView(
-                    row,
-                    android.widget.LinearLayout.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
+                    },
+                    addDivider = index < numbers.lastIndex
                 )
-                if (index < numbers.lastIndex) {
-                    val divider = View(dialogCtx).apply {
-                        setBackgroundColor(0x33888888)
-                    }
-                    rowsContainer.addView(
-                        divider,
-                        android.widget.LinearLayout.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            (1 * density).toInt().coerceAtLeast(1)
-                        )
-                    )
-                }
             }
         }
 
@@ -764,21 +763,48 @@ class MainActivity : AppCompatActivity() {
             if (digits.isEmpty()) {
                 val initialList = if (manualBlocked.isNotEmpty()) manualBlocked else allSearchable
                 renderRows(initialList)
-                statusView.text = if (manualBlocked.isNotEmpty()) {
-                    "Toque em um número para desbloquear (${manualBlocked.size})"
-                } else {
-                    "Digite o número para verificar ou desbloquear (${allSearchable.size})"
+                statusView.text = when {
+                    manualBlocked.isNotEmpty() ->
+                        "Toque em um número para desbloquear (${manualBlocked.size})"
+                    allSearchable.isNotEmpty() ->
+                        "Digite o número para verificar ou desbloquear (${allSearchable.size})"
+                    else ->
+                        "Nenhum número bloqueado manualmente no momento. Digite um número acima para liberar."
                 }
             } else {
                 val matches = allSearchable.filter { num ->
                     num.contains(digits) || (normalizedQuery.isNotEmpty() && num.contains(normalizedQuery))
                 }
                 renderRows(matches)
-                statusView.text = when {
-                    matches.isEmpty() -> "Número não encontrado na lista de bloqueados."
-                    digits in matches || (normalizedQuery.isNotEmpty() && normalizedQuery in matches) ->
-                        "Número bloqueado — toque abaixo para desbloquear"
-                    else -> "${matches.size} número(s) encontrado(s) — toque para desbloquear"
+                if (matches.isEmpty()) {
+                    if (normalizedQuery.length >= 8) {
+                        if (PrefsHelper.isNumberAllowed(this@MainActivity, normalizedQuery)) {
+                            statusView.text = "✅ Número $normalizedQuery já está liberado para receber ligações."
+                        } else {
+                            statusView.text = "Número não encontrado na lista de bloqueados."
+                            addClickableRow(
+                                label = "Liberar $normalizedQuery para receber ligações",
+                                onClick = {
+                                    activeDialog?.dismiss()
+                                    PrefsHelper.allowNumber(this@MainActivity, normalizedQuery)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "✅ Número $normalizedQuery liberado para receber ligações",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                addDivider = false
+                            )
+                        }
+                    } else {
+                        statusView.text = "Número não encontrado na lista de bloqueados."
+                    }
+                } else {
+                    statusView.text = when {
+                        digits in matches || (normalizedQuery.isNotEmpty() && normalizedQuery in matches) ->
+                            "Número bloqueado — toque abaixo para desbloquear"
+                        else -> "${matches.size} número(s) encontrado(s) — toque para desbloquear"
+                    }
                 }
             }
         }

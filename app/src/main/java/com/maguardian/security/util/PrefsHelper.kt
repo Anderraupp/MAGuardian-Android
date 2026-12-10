@@ -401,22 +401,38 @@ object PrefsHelper {
 
     /**
      * Normaliza qualquer formato de número para comparação segura:
-     *   +5545991234567   →  45991234567
-     *   01545991234567   →  45991234567
-     *   045991234567     →  45991234567
-     *   5545991234567    →  45991234567
-     *   45991234567      →  45991234567
-     * Garante que o bloqueio funcione independente do formato recebido
+     *   +5545991234567     →  45991234567
+     *   +55045991234567    →  45991234567
+     *   +5501545991234567  →  45991234567
+     *   01545991234567     →  45991234567
+     *   045991234567       →  45991234567
+     *   5545991234567      →  45991234567
+     *   45991234567        →  45991234567
+     * Garante que bloqueio e desbloqueio funcionem independente do formato recebido
      * pelo CallScannerService (E.164) ou CallMonitorService (local).
      */
     fun normalizeForBlock(number: String): String {
-        val digits = number.filter { it.isDigit() }
-        return when {
-            digits.startsWith("55") && digits.length >= 12 -> digits.substring(2)
-            digits.startsWith("0")  && digits.length in 13..14 -> digits.substring(3)
-            digits.startsWith("0")  && digits.length >= 11 -> digits.substring(1)
-            else -> digits
+        var digits = number.filter { it.isDigit() }
+        if (digits.startsWith("55") && digits.length >= 12) {
+            digits = digits.substring(2)
         }
+        if (digits.startsWith("0") && digits.length in 13..14) {
+            digits = digits.substring(3)
+        } else if (digits.startsWith("0") && digits.length >= 11) {
+            digits = digits.substring(1)
+        }
+        return digits
+    }
+
+    private fun numbersMatch(a: String, b: String): Boolean {
+        val na = normalizeForBlock(a)
+        val nb = normalizeForBlock(b)
+        if (na.isBlank() || nb.isBlank()) return false
+        if (na == nb) return true
+        // Permite casar número digitado sem DDD (8–9 dígitos) com número recebido com DDD (10–11 dígitos)
+        if (na.length in 8..9 && nb.length == na.length + 2 && nb.endsWith(na)) return true
+        if (nb.length in 8..9 && na.length == nb.length + 2 && na.endsWith(nb)) return true
+        return false
     }
 
     fun getBlockedNumbers(ctx: Context): Set<String> =
@@ -428,7 +444,7 @@ object PrefsHelper {
     fun isNumberAllowed(ctx: Context, number: String): Boolean {
         val normalized = normalizeForBlock(number)
         if (normalized.isBlank()) return false
-        return normalized in getAllowedNumbers(ctx)
+        return getAllowedNumbers(ctx).any { numbersMatch(it, normalized) }
     }
 
     fun blockNumber(ctx: Context, number: String) {
@@ -439,7 +455,7 @@ object PrefsHelper {
         current.add(normalized)
         editor.putStringSet(KEY_BLOCKED_NUMBERS, current)
         val allowed = getAllowedNumbers(ctx).toMutableSet()
-        if (allowed.remove(normalized)) {
+        if (allowed.removeAll { numbersMatch(it, normalized) }) {
             editor.putStringSet(KEY_ALLOWED_NUMBERS, allowed)
         }
         editor.commit()
@@ -450,10 +466,10 @@ object PrefsHelper {
         if (normalized.isBlank()) return
         val editor = prefs(ctx).edit()
         val current = getBlockedNumbers(ctx).toMutableSet()
-        current.remove(normalized)
+        current.removeAll { numbersMatch(it, normalized) }
         editor.putStringSet(KEY_BLOCKED_NUMBERS, current)
         val community = getCommunityBlocks(ctx).toMutableSet()
-        if (community.remove(normalized)) {
+        if (community.removeAll { numbersMatch(it, normalized) }) {
             editor.putStringSet(KEY_COMMUNITY_BLOCKS, community)
         }
         editor.commit()
@@ -468,10 +484,10 @@ object PrefsHelper {
         if (normalized.isBlank()) return
         val editor = prefs(ctx).edit()
         val current = getBlockedNumbers(ctx).toMutableSet()
-        current.remove(normalized)
+        current.removeAll { numbersMatch(it, normalized) }
         editor.putStringSet(KEY_BLOCKED_NUMBERS, current)
         val community = getCommunityBlocks(ctx).toMutableSet()
-        if (community.remove(normalized)) {
+        if (community.removeAll { numbersMatch(it, normalized) }) {
             editor.putStringSet(KEY_COMMUNITY_BLOCKS, community)
         }
         val allowed = getAllowedNumbers(ctx).toMutableSet()
@@ -487,8 +503,9 @@ object PrefsHelper {
     fun isNumberBlocked(ctx: Context, number: String): Boolean {
         val normalized = normalizeForBlock(number)
         if (normalized.isBlank()) return false
-        if (normalized in getAllowedNumbers(ctx)) return false
-        return normalized in getBlockedNumbers(ctx) || normalized in getCommunityBlocks(ctx)
+        if (isNumberAllowed(ctx, normalized)) return false
+        return getBlockedNumbers(ctx).any { numbersMatch(it, normalized) } ||
+            getCommunityBlocks(ctx).any { numbersMatch(it, normalized) }
     }
 
     // ── Lista comunitária baixada do servidor ──────────────────────────────────

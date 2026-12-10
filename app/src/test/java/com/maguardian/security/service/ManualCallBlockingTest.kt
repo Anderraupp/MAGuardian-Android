@@ -169,21 +169,32 @@ class ManualCallBlockingTest {
     @Test fun explicitlyUnblockedNumberIsNotBlockedByAutomaticRulesOrCommunitySyncUntilReblocked() {
         PrefsHelper.setBlockTelemarketingEnabled(context, true)
         val telemarketingNumber = "+551941011016"
-        PrefsHelper.blockNumber(context, telemarketingNumber)
+        // Simulate legacy raw entry with leading zero left in preferences
+        context.getSharedPreferences("maguardian_prefs", 0).edit()
+            .putStringSet("blocked_numbers", setOf("01941011016")).commit()
         PrefsHelper.saveCommunityBlocks(context, setOf("1941011016"))
         assertTrue(screen(telemarketingNumber).disallowCall)
 
-        // Explicit unblock via allowNumber overrides automatic telemarketing/scam rules and community cache
-        PrefsHelper.allowNumber(context, telemarketingNumber)
+        // Explicit unblock via allowNumber overrides automatic telemarketing/scam rules,
+        // community cache, legacy formats, +550/+55015 carrier formats, and local without DDD
+        PrefsHelper.allowNumber(context, "41011016")
         PrefsHelper.saveCommunityBlocks(context, setOf("1941011016")) // even after future community sync
+        assertTrue(PrefsHelper.getBlockedNumbers(context).isEmpty())
         assertFalse(PrefsHelper.isNumberBlocked(context, telemarketingNumber))
-        for (format in listOf(telemarketingNumber, "01941011016", "0151941011016", "1941011016")) {
+        for (format in listOf(
+            telemarketingNumber,
+            "+5501941011016",
+            "+550151941011016",
+            "01941011016",
+            "0151941011016",
+            "1941011016"
+        )) {
             assertFalse("Should allow $format after explicit unblock", screen(format).disallowCall)
         }
 
         // Re-blocking manually removes the allow override and blocks again
         PrefsHelper.blockNumber(context, telemarketingNumber)
         assertTrue(screen(telemarketingNumber).disallowCall)
-        assertTrue(screen("0151941011016").disallowCall)
+        assertTrue(screen("+550151941011016").disallowCall)
     }
 }
