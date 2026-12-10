@@ -113,9 +113,10 @@ class CallScannerService : CallScreeningService() {
             )
         }
 
-        val isSubscribed       = PrefsHelper.hasFullAccess(this)
-        val blockTelemarketing = isSubscribed && PrefsHelper.isBlockTelemarketingEnabled(this)
-        val isManuallyBlocked  = isSubscribed && PrefsHelper.isNumberBlocked(this, number)
+        val isSubscribed        = PrefsHelper.hasFullAccess(this)
+        val isExplicitlyAllowed = PrefsHelper.isNumberAllowed(this, number)
+        val blockTelemarketing  = isSubscribed && PrefsHelper.isBlockTelemarketingEnabled(this)
+        val isManuallyBlocked   = isSubscribed && PrefsHelper.isNumberBlocked(this, number)
         val carrier = CarrierCallPolicy.identifiedCarrier(displayName, number)
         val blockIdentifiedCarrier = blockTelemarketing && carrier != null
 
@@ -139,6 +140,7 @@ class CallScannerService : CallScreeningService() {
 
         // Bloqueio real de chamadas é exclusivo para assinantes
         val shouldBlock = when {
+            isExplicitlyAllowed                            -> false // liberado manualmente pelo usuário
             isManuallyBlocked                              -> true  // lista negra manual (assinante)
             result.score >= 70 && isSubscribed             -> true  // golpe confirmado (assinante)
             blockIdentifiedCarrier                         -> true  // TIM/Vivo/Claro + toggle + acesso

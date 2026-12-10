@@ -729,7 +729,7 @@ class MainActivity : AppCompatActivity() {
                             .setTitle("Desbloquear número")
                             .setMessage("Deseja desbloquear $num para voltar a receber ligações deste número?")
                             .setPositiveButton("Desbloquear") { _, _ ->
-                                PrefsHelper.unblockNumber(this@MainActivity, num)
+                                PrefsHelper.allowNumber(this@MainActivity, num)
                                 Toast.makeText(this@MainActivity, "✅ Número $num desbloqueado", Toast.LENGTH_SHORT).show()
                             }
                             .setNegativeButton("Cancelar", null)

@@ -165,4 +165,25 @@ class ManualCallBlockingTest {
         PrefsHelper.setSubscriptionActive(context, true)
         assertTrue(screen().disallowCall)
     }
+
+    @Test fun explicitlyUnblockedNumberIsNotBlockedByAutomaticRulesOrCommunitySyncUntilReblocked() {
+        PrefsHelper.setBlockTelemarketingEnabled(context, true)
+        val telemarketingNumber = "+551941011016"
+        PrefsHelper.blockNumber(context, telemarketingNumber)
+        PrefsHelper.saveCommunityBlocks(context, setOf("1941011016"))
+        assertTrue(screen(telemarketingNumber).disallowCall)
+
+        // Explicit unblock via allowNumber overrides automatic telemarketing/scam rules and community cache
+        PrefsHelper.allowNumber(context, telemarketingNumber)
+        PrefsHelper.saveCommunityBlocks(context, setOf("1941011016")) // even after future community sync
+        assertFalse(PrefsHelper.isNumberBlocked(context, telemarketingNumber))
+        for (format in listOf(telemarketingNumber, "01941011016", "0151941011016", "1941011016")) {
+            assertFalse("Should allow $format after explicit unblock", screen(format).disallowCall)
+        }
+
+        // Re-blocking manually removes the allow override and blocks again
+        PrefsHelper.blockNumber(context, telemarketingNumber)
+        assertTrue(screen(telemarketingNumber).disallowCall)
+        assertTrue(screen("0151941011016").disallowCall)
+    }
 }

@@ -397,13 +397,15 @@ object PrefsHelper {
 
     // ── Lista de números bloqueados manualmente ────────────────────────────────
     private const val KEY_BLOCKED_NUMBERS = "blocked_numbers"
+    private const val KEY_ALLOWED_NUMBERS = "allowed_numbers"
 
     /**
      * Normaliza qualquer formato de número para comparação segura:
-     *   +5545991234567  →  45991234567
-     *   045991234567    →  45991234567
-     *   5545991234567   →  45991234567
-     *   45991234567     →  45991234567
+     *   +5545991234567   →  45991234567
+     *   01545991234567   →  45991234567
+     *   045991234567     →  45991234567
+     *   5545991234567    →  45991234567
+     *   45991234567      →  45991234567
      * Garante que o bloqueio funcione independente do formato recebido
      * pelo CallScannerService (E.164) ou CallMonitorService (local).
      */
@@ -411,6 +413,7 @@ object PrefsHelper {
         val digits = number.filter { it.isDigit() }
         return when {
             digits.startsWith("55") && digits.length >= 12 -> digits.substring(2)
+            digits.startsWith("0")  && digits.length in 13..14 -> digits.substring(3)
             digits.startsWith("0")  && digits.length >= 11 -> digits.substring(1)
             else -> digits
         }
@@ -419,12 +422,27 @@ object PrefsHelper {
     fun getBlockedNumbers(ctx: Context): Set<String> =
         prefs(ctx).getStringSet(KEY_BLOCKED_NUMBERS, emptySet())?.toSet() ?: emptySet()
 
+    fun getAllowedNumbers(ctx: Context): Set<String> =
+        prefs(ctx).getStringSet(KEY_ALLOWED_NUMBERS, emptySet())?.toSet() ?: emptySet()
+
+    fun isNumberAllowed(ctx: Context, number: String): Boolean {
+        val normalized = normalizeForBlock(number)
+        if (normalized.isBlank()) return false
+        return normalized in getAllowedNumbers(ctx)
+    }
+
     fun blockNumber(ctx: Context, number: String) {
         val normalized = normalizeForBlock(number)
         if (normalized.isBlank()) return
+        val editor = prefs(ctx).edit()
         val current = getBlockedNumbers(ctx).toMutableSet()
         current.add(normalized)
-        prefs(ctx).edit().putStringSet(KEY_BLOCKED_NUMBERS, current).commit()
+        editor.putStringSet(KEY_BLOCKED_NUMBERS, current)
+        val allowed = getAllowedNumbers(ctx).toMutableSet()
+        if (allowed.remove(normalized)) {
+            editor.putStringSet(KEY_ALLOWED_NUMBERS, allowed)
+        }
+        editor.commit()
     }
 
     fun unblockNumber(ctx: Context, number: String) {
@@ -442,12 +460,34 @@ object PrefsHelper {
     }
 
     /**
+     * Desbloqueia e libera explicitamente o número, impedindo que regras automáticas
+     * ou futuras sincronizações comunitárias voltem a bloqueá-lo até novo bloqueio manual.
+     */
+    fun allowNumber(ctx: Context, number: String) {
+        val normalized = normalizeForBlock(number)
+        if (normalized.isBlank()) return
+        val editor = prefs(ctx).edit()
+        val current = getBlockedNumbers(ctx).toMutableSet()
+        current.remove(normalized)
+        editor.putStringSet(KEY_BLOCKED_NUMBERS, current)
+        val community = getCommunityBlocks(ctx).toMutableSet()
+        if (community.remove(normalized)) {
+            editor.putStringSet(KEY_COMMUNITY_BLOCKS, community)
+        }
+        val allowed = getAllowedNumbers(ctx).toMutableSet()
+        allowed.add(normalized)
+        editor.putStringSet(KEY_ALLOWED_NUMBERS, allowed)
+        editor.commit()
+    }
+
+    /**
      * Verifica se o número está na lista manual OU na lista comunitária baixada do servidor.
      * Normaliza o número antes de comparar (E.164, local com 0, sem prefixo — tudo equivalente).
      */
     fun isNumberBlocked(ctx: Context, number: String): Boolean {
         val normalized = normalizeForBlock(number)
         if (normalized.isBlank()) return false
+        if (normalized in getAllowedNumbers(ctx)) return false
         return normalized in getBlockedNumbers(ctx) || normalized in getCommunityBlocks(ctx)
     }
 
