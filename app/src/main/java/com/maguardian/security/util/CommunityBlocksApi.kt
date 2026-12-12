@@ -26,7 +26,8 @@ object CommunityBlocksApi {
         if (number.isBlank()) return
         executor.execute {
             try {
-                val url = URL("${AppConfig.API_BASE_URL}/api/community-blocks")
+                val safeNumber = number.trim().replace("\\", "").replace("\"", "")
+                val url = URL("${AppConfig.COMMUNITY_BLOCKS_BASE_URL}/api/community-blocks")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
@@ -35,11 +36,11 @@ object CommunityBlocksApi {
                     doOutput = true
                 }
                 OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
-                    writer.write("{\"number\":\"${number.trim()}\"}")
+                    writer.write("{\"number\":\"$safeNumber\"}")
                     writer.flush()
                 }
                 val code = conn.responseCode
-                Log.d(TAG, "reportBlock($number) → HTTP $code")
+                Log.d(TAG, "reportBlock($safeNumber) → HTTP $code")
                 conn.disconnect()
             } catch (e: Exception) {
                 Log.w(TAG, "reportBlock falhou (offline?): ${e.message}")
@@ -55,7 +56,7 @@ object CommunityBlocksApi {
     fun syncToLocal(context: Context, onDone: ((count: Int) -> Unit)? = null) {
         executor.execute {
             try {
-                val url = URL("${AppConfig.API_BASE_URL}/api/community-blocks?min=${AppConfig.COMMUNITY_BLOCK_MIN_REPORTS}")
+                val url = URL("${AppConfig.COMMUNITY_BLOCKS_BASE_URL}/api/community-blocks?min=${AppConfig.COMMUNITY_BLOCK_MIN_REPORTS}")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/json")

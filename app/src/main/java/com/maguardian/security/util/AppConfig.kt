@@ -8,10 +8,15 @@ package com.maguardian.security.util
 object AppConfig {
 
     /**
-     * URL base da API colaborativa.
-     * Troque pela URL do seu deploy no Replit após publicar.
+     * URL base geral do app.
      */
     const val API_BASE_URL = "https://antivirus-m-a.replit.app"
+
+    /**
+     * URL dedicada do serviço gratuito (Cloudflare Workers + D1) para bloqueios comunitários.
+     * Separada do painel administrativo e da base de ameaças.
+     */
+    const val COMMUNITY_BLOCKS_BASE_URL = "https://maguardian-community-blocks.anderalves2180.workers.dev"
 
     /** Administração separada da API colaborativa. Ativar o Worker antes de distribuir o APK. */
     const val ADMIN_BASE_URL = "https://maguardian-admin.anderalves2180.workers.dev"

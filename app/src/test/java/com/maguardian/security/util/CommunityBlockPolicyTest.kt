@@ -15,6 +15,15 @@ class CommunityBlockPolicyTest {
         assertEquals(1, AppConfig.COMMUNITY_BLOCK_MIN_REPORTS)
     }
 
+    @Test fun communityBlocksUsesDedicatedCloudflareWorkerSeparateFromAdminAndGeneralApi() {
+        assertEquals(
+            "https://maguardian-community-blocks.anderalves2180.workers.dev",
+            AppConfig.COMMUNITY_BLOCKS_BASE_URL
+        )
+        assertNotEquals(AppConfig.API_BASE_URL, AppConfig.COMMUNITY_BLOCKS_BASE_URL)
+        assertNotEquals(AppConfig.ADMIN_BASE_URL, AppConfig.COMMUNITY_BLOCKS_BASE_URL)
+    }
+
     @Test fun downloadedNumberBlocksOnADeviceThatNeverBlockedItManually() {
         val context = RuntimeEnvironment.getApplication()
         // Synthetic fixture, kept entirely in Robolectric's disposable preferences.
