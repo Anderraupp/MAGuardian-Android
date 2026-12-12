@@ -197,4 +197,17 @@ class ManualCallBlockingTest {
         assertTrue(screen(telemarketingNumber).disallowCall)
         assertTrue(screen("+550151941011016").disallowCall)
     }
+
+    @Test fun personalDdd45MobileIsNotFalselyBlockedAsScamWhileConfirmedSpamStillBlocks() {
+        PrefsHelper.setBlockTelemarketingEnabled(context, true)
+        assertFalse(screen("045991046470").disallowCall)
+        assertFalse(screen("+5545991046470").disallowCall)
+        // Confirmed spam number in the same DDD continues to be blocked
+        assertTrue(screen("045991002213").disallowCall)
+        // Manual block and unblock on the personal number works as expected
+        PrefsHelper.blockNumber(context, "045991046470")
+        assertTrue(screen("045991046470").disallowCall)
+        PrefsHelper.allowNumber(context, "045991046470")
+        assertFalse(screen("045991046470").disallowCall)
+    }
 }

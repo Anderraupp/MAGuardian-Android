@@ -77,26 +77,29 @@ class CallScannerService : CallScreeningService() {
             result = applyStirShaken(callDetails, result)
         }
 
-        // ── Base local de telemarketing (número + nome da empresa) ──────────────
-        // Verifica com callerDisplayName para pegar casos como "SPEECH", "COBRANCA"
-        // que o Samsung preenche mesmo sem score no PhoneAnalyzer.
-        val dbMatch = TelemarketingDatabase.check(number, displayName)
-        if (dbMatch.matched) {
-            val boosted = (result.score + dbMatch.confidence).coerceAtMost(100)
-            result = result.copy(
-                score   = boosted,
-                label   = when {
-                    boosted >= 70 -> "Possível Golpe"
-                    boosted >= 45 -> "Número Muito Suspeito"
-                    else          -> "Telemarketing / Cobrança"
-                },
-                emoji   = when {
-                    boosted >= 70 -> "🚨"
-                    boosted >= 45 -> "🔴"
-                    else          -> "⚠️"
-                },
-                reasons = result.reasons + dbMatch.reason
-            )
+        // ── Base local de telemarketing por nome da empresa (callerDisplayName) ──
+        // O número em si já foi verificado dentro de PhoneAnalyzer.analyze(number);
+        // aqui checamos apenas o nome da empresa (ex: "SPEECH", "COBRANCA") para
+        // não somar a pontuação do mesmo número duas vezes.
+        if (displayName.isNotBlank()) {
+            val dbMatch = TelemarketingDatabase.check("", displayName)
+            if (dbMatch.matched) {
+                val boosted = (result.score + dbMatch.confidence).coerceAtMost(100)
+                result = result.copy(
+                    score   = boosted,
+                    label   = when {
+                        boosted >= 70 -> "Possível Golpe"
+                        boosted >= 45 -> "Número Muito Suspeito"
+                        else          -> "Telemarketing / Cobrança"
+                    },
+                    emoji   = when {
+                        boosted >= 70 -> "🚨"
+                        boosted >= 45 -> "🔴"
+                        else          -> "⚠️"
+                    },
+                    reasons = result.reasons + dbMatch.reason
+                )
+            }
         }
 
         // ── callerDisplayName: label do sistema (Samsung SmartCall / CNAM / ANATEL) ──
