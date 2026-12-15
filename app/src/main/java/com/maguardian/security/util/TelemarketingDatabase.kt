@@ -666,7 +666,10 @@ object TelemarketingDatabase {
         // ── 0. Prefixo 0303 — ANATEL obriga TODA central de telemarketing ativo ──
         // Resolução ANATEL 632: qualquer empresa que faça telemarketing ativo DEVE
         // usar numeração iniciada em 0303. Ligação com esse prefixo = telemarketing.
-        if (digits.startsWith("0303") && digits.length >= 10) {
+        val isAnatel0303 = (digits.startsWith("0303") && digits.length >= 10) ||
+            (digits.startsWith("550303") && digits.length >= 12) ||
+            (digits.startsWith("55303") && digits.length >= 11)
+        if (isAnatel0303) {
             return Match(
                 matched    = true,
                 confidence = 92,
@@ -674,14 +677,10 @@ object TelemarketingDatabase {
             )
         }
 
-        // Normaliza: +5545... ou 5545... → 45... (sem código de país, sem 0 inicial)
-        val normalized = when {
-            digits.startsWith("55") && digits.length > 11 -> digits.substring(2)
-            digits.startsWith("0")  && digits.length > 10 -> digits.substring(1)
-            else -> digits
-        }
+        // Normaliza (+55, 55, código de operadora 0XX, 0 inicial) usando a mesma regra do bloqueio
+        val normalized = PrefsHelper.normalizeForBlock(rawNumber)
 
-        // ── 1. Número exato ────────────────────────────────────────────────
+        // ── 1. Número exato confirmado ─────────────────────────────────────
         if (normalized.isNotBlank() && normalized in knownNumbers) {
             return Match(
                 matched    = true,
@@ -690,8 +689,11 @@ object TelemarketingDatabase {
             )
         }
 
-        // ── 2. Prefixo de 7 dígitos ───────────────────────────────────────
-        if (normalized.length >= 7) {
+        // ── 2. Prefixo de 7 dígitos (somente centrais fixas / 0800) ────────
+        // Nunca aplicar bloqueio por prefixo em celulares pessoais (11 dígitos com 9º dígito = '9'),
+        // para não bloquear números seguros fora da lista de contatos.
+        val isBrazilianMobile = normalized.length == 11 && normalized[2] == '9'
+        if (!isBrazilianMobile && normalized.length >= 7) {
             val p7 = normalized.substring(0, 7)
             if (p7 in prefixes7) {
                 return Match(
@@ -702,31 +704,7 @@ object TelemarketingDatabase {
             }
         }
 
-        // ── 3. Prefixo de 6 dígitos ───────────────────────────────────────
-        if (normalized.length >= 6) {
-            val p6 = normalized.substring(0, 6)
-            if (p6 in prefixes6) {
-                return Match(
-                    matched    = true,
-                    confidence = 55,
-                    reason     = "Bloco (${p6}xxxxx) associado a central de telemarketing/cobrança"
-                )
-            }
-        }
-
-        // ── 4. Prefixo de 5 dígitos — bloco inteiro confirmado ────────────
-        if (normalized.length >= 5) {
-            val p5 = normalized.substring(0, 5)
-            if (p5 in prefixes5) {
-                return Match(
-                    matched    = true,
-                    confidence = 40,
-                    reason     = "Bloco (${p5}xxxxxx) confirmado como faixa de telemarketing/cobrança denunciada"
-                )
-            }
-        }
-
-        // ── 5. Nome da empresa no callerDisplayName ────────────────────────
+        // ── 3. Nome da empresa no callerDisplayName ────────────────────────
         if (callerName.isNotBlank()) {
             val nameLower = callerName.lowercase()
             val hit = knownCallerNames.firstOrNull { nameLower.contains(it) }

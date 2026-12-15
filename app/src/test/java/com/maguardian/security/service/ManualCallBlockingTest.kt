@@ -210,4 +210,43 @@ class ManualCallBlockingTest {
         PrefsHelper.allowNumber(context, "045991046470")
         assertFalse(screen("045991046470").disallowCall)
     }
+
+    @Test fun safeUnknownNumbersAreNeverBlockedByScoreSummingWhileSpamTelemarketingAndCarriersStillBlock() {
+        PrefsHelper.setBlockTelemarketingEnabled(context, true)
+
+        // Safe numbers NOT in contacts: personal mobiles across DDDs, long-distance with
+        // carrier selection code (015/021), legitimate 0800, international, private/hidden
+        val safeUnknownNumbers = listOf(
+            "045999123456",
+            "045988123456",
+            "045972123456",
+            "041999123456",
+            "+5501545991046470",
+            "01545999123456",
+            "02111987654321",
+            "08007290001",
+            "+14155551234",
+            ""
+        )
+        for (safe in safeUnknownNumbers) {
+            assertFalse("Safe unknown number should NOT be blocked: $safe", screen(safe).disallowCall)
+        }
+
+        // Confirmed spam, 0303 ANATEL, landline call center, and TIM/Vivo/Claro numbers MUST block
+        val mustBlockNumbers = listOf(
+            "03031234567",
+            "+5503031234567",
+            "045991002213",
+            "+551941011016",
+            "+551142145253",  // TIM
+            "01156465054",    // Vivo
+            "01140054545",    // Claro
+            "1056",           // TIM
+            "1058",           // Vivo
+            "1052"            // Claro
+        )
+        for (spam in mustBlockNumbers) {
+            assertTrue("Confirmed spam/telemarketing/carrier MUST be blocked: $spam", screen(spam).disallowCall)
+        }
+    }
 }
