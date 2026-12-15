@@ -32,6 +32,7 @@ class CallMonitorService : Service() {
         const val CHANNEL_CALL_SAFE  = "ma_call_safe_v3"    // v3 força recriação com IMPORTANCE_HIGH
         const val NOTIF_PERSISTENT   = 3001
         const val NOTIF_CALL         = 2001
+        private const val COMMUNITY_CHECK_MS = 60 * 60 * 1000L
 
         fun start(context: Context) {
             val intent = Intent(context, CallMonitorService::class.java)
@@ -50,6 +51,8 @@ class CallMonitorService : Service() {
     private var telephonyManager: TelephonyManager? = null
     private var legacyListener: PhoneStateListener? = null
     private var modernCallback: TelephonyCallback? = null
+    // Encerrado em onDestroy: antes, cada recriação do serviço deixava uma thread viva.
+    private var callbackExecutor: java.util.concurrent.ExecutorService? = null
     // Android 12+ não fornece o número — CallScannerService assume análise/overlay
     private var numberUnavailable = false
 
@@ -71,18 +74,29 @@ class CallMonitorService : Service() {
         registerListener()
 
         // ── Sincroniza lista comunitária de bloqueios — apenas assinantes (6h/vez) ──
-        if (PrefsHelper.hasFullAccess(this) && PrefsHelper.needsCommunitySync(this)) {
-            CommunityBlocksApi.syncToLocal(this) { count ->
-                android.util.Log.d("CallMonitorService", "Lista comunitária: $count números")
-            }
-        }
+        CommunityBlocksApi.syncIfDue(this)
+        // O serviço fica dias no ar: confere de hora em hora se a lista venceu.
+        syncHandler.postDelayed(communitySyncTick, COMMUNITY_CHECK_MS)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Cada abertura do app (ou boot) também atualiza a lista, se já venceu.
+        CommunityBlocksApi.syncIfDue(this)
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         super.onDestroy()
+        syncHandler.removeCallbacks(communitySyncTick)
         unregisterListener()
+    }
+
+    private val syncHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val communitySyncTick = object : Runnable {
+        override fun run() {
+            CommunityBlocksApi.syncIfDue(this@CallMonitorService)
+            syncHandler.postDelayed(this, COMMUNITY_CHECK_MS)
+        }
     }
 
     // ── Registro do listener ──────────────────────────────────────────────────
@@ -101,10 +115,10 @@ class CallMonitorService : Service() {
                 }
             }
             modernCallback = cb
+            val executor = Executors.newSingleThreadExecutor()
+            callbackExecutor = executor
             try {
-                telephonyManager?.registerTelephonyCallback(
-                    Executors.newSingleThreadExecutor(), cb
-                )
+                telephonyManager?.registerTelephonyCallback(executor, cb)
             } catch (e: SecurityException) {
                 android.util.Log.w("CallMonitorService", "Sem permissão READ_PHONE_STATE: ${e.message}")
             }
@@ -126,6 +140,8 @@ class CallMonitorService : Service() {
     private fun unregisterListener() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             modernCallback?.let { telephonyManager?.unregisterTelephonyCallback(it) }
+            callbackExecutor?.shutdown()
+            callbackExecutor = null
         } else {
             legacyListener?.let {
                 @Suppress("DEPRECATION")
@@ -171,6 +187,8 @@ class CallMonitorService : Service() {
             TelephonyManager.CALL_STATE_IDLE -> {
                 CallOverlayManager.dismiss(applicationContext)
                 nm.cancel(NOTIF_CALL)
+                // Fim de ligação: bom momento para atualizar a lista (se já venceu).
+                CommunityBlocksApi.syncIfDue(applicationContext)
             }
             TelephonyManager.CALL_STATE_OFFHOOK -> {
                 CallOverlayManager.dismiss(applicationContext)

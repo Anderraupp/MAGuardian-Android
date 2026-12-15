@@ -52,6 +52,13 @@ object PrefsHelper {
     fun setNotifPermissionAsked(ctx: Context) =
         prefs(ctx).edit().putBoolean(KEY_NOTIF_ASKED, true).apply()
 
+    /** true depois que o pedido do SISTEMA foi exibido ao menos uma vez (não só o aviso do app). */
+    fun hasPromptedNotifPermission(ctx: Context): Boolean =
+        prefs(ctx).getBoolean("notif_permission_prompted", false)
+
+    fun setNotifPermissionPrompted(ctx: Context) =
+        prefs(ctx).edit().putBoolean("notif_permission_prompted", true).apply()
+
     fun isProtectionEnabled(ctx: Context): Boolean =
         prefs(ctx).getBoolean(KEY_PROTECTION_ENABLED, true)
 
@@ -242,6 +249,9 @@ object PrefsHelper {
             .apply()
     }
 
+    // Mesmo lock de saveThreat/markThreatRemoved: sem ele, uma detecção simultânea
+    // podia sobrescrever a lista e perder a escolha "Manter" do usuário.
+    @Synchronized
     fun markThreatKept(ctx: Context, packageName: String) {
         val prefs = prefs(ctx)
         val keptPackages = prefs.getStringSet(KEY_KEPT_PACKAGES, emptySet())
@@ -297,6 +307,7 @@ object PrefsHelper {
         return arr
     }
 
+    @Synchronized
     fun clearThreats(ctx: Context) =
         prefs(ctx).edit().putString(KEY_THREATS, "[]").apply()
 
@@ -309,6 +320,7 @@ object PrefsHelper {
      * Zera contadores de ameaças, remoções, escaneamentos e histórico de ameaças detectadas.
      * Preserva configurações do usuário (proteção ativa, notificações, etc.).
      */
+    @Synchronized
     fun resetStats(ctx: Context) {
         prefs(ctx).edit()
             .putInt(KEY_TOTAL_FOUND, 0)

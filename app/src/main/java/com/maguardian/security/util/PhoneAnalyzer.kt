@@ -21,16 +21,17 @@ object PhoneAnalyzer {
         val digits = raw.filter { it.isDigit() }
         val isAnatel0303 = digits.startsWith("0303") ||
             digits.startsWith("550303") ||
-            digits.startsWith("55303")
+            digits.startsWith("55303") ||
+            TelemarketingDatabase.isAnatel0303(raw)   // inclui "303xxxxxxx" (sem o zero)
 
-        // ── Prefixo 0303 — ANATEL obriga TODAS as empresas de telemarketing ativo ──
+        // ── Prefixo 0303 — código da ANATEL para telemarketing ativo ──
         if (isAnatel0303) {
             return Result(
                 score = 65,
                 label = "Telemarketing / Cobrança",
                 emoji = "⚠️",
                 reasons = listOf(
-                    "Prefixo 0303 — ANATEL exige este número para TODA empresa de telemarketing no Brasil"
+                    "Prefixo 0303 — código da ANATEL para ligações de telemarketing"
                 )
             )
         }

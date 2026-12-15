@@ -6,6 +6,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Cliente HTTP leve para a API de bloqueios colaborativos do M&A Guardian.
@@ -25,10 +26,11 @@ object CommunityBlocksApi {
     fun reportBlock(number: String) {
         if (number.isBlank()) return
         executor.execute {
+            var conn: HttpURLConnection? = null
             try {
                 val safeNumber = number.trim().replace("\\", "").replace("\"", "")
                 val url = URL("${AppConfig.COMMUNITY_BLOCKS_BASE_URL}/api/community-blocks")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
                     connectTimeout = TIMEOUT_MS
@@ -41,9 +43,10 @@ object CommunityBlocksApi {
                 }
                 val code = conn.responseCode
                 Log.d(TAG, "reportBlock($safeNumber) → HTTP $code")
-                conn.disconnect()
             } catch (e: Exception) {
                 Log.w(TAG, "reportBlock falhou (offline?): ${e.message}")
+            } finally {
+                conn?.disconnect()
             }
         }
     }
@@ -55,31 +58,52 @@ object CommunityBlocksApi {
      */
     fun syncToLocal(context: Context, onDone: ((count: Int) -> Unit)? = null) {
         executor.execute {
+            var count = 0
+            var conn: HttpURLConnection? = null
             try {
                 val url = URL("${AppConfig.COMMUNITY_BLOCKS_BASE_URL}/api/community-blocks?min=${AppConfig.COMMUNITY_BLOCK_MIN_REPORTS}")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/json")
                     connectTimeout = TIMEOUT_MS
                     readTimeout = TIMEOUT_MS
                 }
-                if (conn.responseCode != 200) {
-                    conn.disconnect()
-                    return@execute
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    val numbers = parseNumbersArray(body)
+                    if (numbers.isNotEmpty()) {
+                        PrefsHelper.saveCommunityBlocks(context, numbers.toSet())
+                        Log.d(TAG, "syncToLocal: ${numbers.size} números comunitários salvos")
+                    }
+                    count = numbers.size
+                } else {
+                    Log.w(TAG, "syncToLocal: HTTP ${conn.responseCode}")
                 }
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
-                conn.disconnect()
-
-                val numbers = parseNumbersArray(body)
-                if (numbers.isNotEmpty()) {
-                    PrefsHelper.saveCommunityBlocks(context, numbers.toSet())
-                    Log.d(TAG, "syncToLocal: ${numbers.size} números comunitários salvos")
-                }
-                onDone?.invoke(numbers.size)
             } catch (e: Exception) {
                 Log.w(TAG, "syncToLocal falhou (offline?): ${e.message}")
-                onDone?.invoke(0)
+            } finally {
+                conn?.disconnect()
             }
+            // Sempre avisa o fim (antes, uma resposta HTTP diferente de 200 não avisava).
+            onDone?.invoke(count)
+        }
+    }
+
+    private val syncInFlight = AtomicBoolean(false)
+
+    /**
+     * Atualiza a lista comunitária se já passou o intervalo de sincronização
+     * (apenas para quem tem acesso completo). Antes, a lista só era baixada quando o
+     * serviço de ligações era criado; como ele fica dias no ar, ela ficava desatualizada
+     * e números denunciados por outros usuários continuavam tocando.
+     */
+    fun syncIfDue(context: Context) {
+        val app = context.applicationContext
+        if (!PrefsHelper.hasFullAccess(app) || !PrefsHelper.needsCommunitySync(app)) return
+        if (!syncInFlight.compareAndSet(false, true)) return
+        syncToLocal(app) { count ->
+            syncInFlight.set(false)
+            Log.d(TAG, "Lista comunitária: $count números")
         }
     }
 

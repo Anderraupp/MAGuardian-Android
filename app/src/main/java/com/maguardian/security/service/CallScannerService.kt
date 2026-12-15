@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.telecom.Call
 import android.telecom.CallScreeningService
+import android.telecom.Connection
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import com.maguardian.security.R
@@ -23,6 +24,8 @@ import com.maguardian.security.util.TelemarketingDatabase
  * Quando "Bloquear Telemarketing" está ativo, rejeita silenciosamente ligações
  * com score 25–69% (Telemarketing/Cobrança e Muito Suspeito).
  * Golpes confirmados (70%+) são sempre bloqueados enquanto a role estiver ativa.
+ * Com o toggle ativo, também bloqueia números reprovados na verificação de origem
+ * (Origem Verificada / STIR-SHAKEN, Android 11+).
  */
 @RequiresApi(Build.VERSION_CODES.Q)
 class CallScannerService : CallScreeningService() {
@@ -115,25 +118,42 @@ class CallScannerService : CallScreeningService() {
             )
         }
 
-        // Verifica prefixo 0303 em qualquer formato (+550303..., +55303..., 0303...)
+        // Verifica prefixo 0303 em qualquer formato (+550303..., +55303..., 0303..., 303...)
         val digitsOnly = number.filter { it.isDigit() }
         val isAnatelTelemarketing = digitsOnly.startsWith("0303") ||
             digitsOnly.startsWith("550303") ||
-            digitsOnly.startsWith("55303")
+            digitsOnly.startsWith("55303") ||
+            TelemarketingDatabase.isAnatel0303(number)
         val isConfirmedTelemarketing = dbMatch.matched
         val isConfirmedExactSpam = dbMatch.matched && dbMatch.confidence >= 80 && !isAnatelTelemarketing
 
+        // ── Origem Verificada (STIR/SHAKEN, Android 11+) ──
+        // FAILED = a rede verificou a assinatura da chamada e ela NÃO confere: o número
+        // exibido provavelmente foi falsificado. Chamadas sem verificação não são afetadas.
+        val isSpoofedNumber = number.isNotBlank() && isVerificationFailed(callDetails)
+        if (isSpoofedNumber) {
+            result = result.copy(
+                score   = result.score.coerceAtLeast(70),
+                label   = if (result.score < 70) "Número possivelmente falsificado" else result.label,
+                emoji   = if (result.score < 70) "🚨" else result.emoji,
+                reasons = result.reasons +
+                    "A operadora não confirmou que a ligação vem deste número (Origem Verificada)"
+            )
+        }
+
         // Bloqueio determinístico (sem somatória heurística de pontos):
         // só bloqueia por lista manual/comunitária, número exato confirmado de spam/golpe,
-        // operadora identificada, 0303 ANATEL, faixa dedicada de central ou rótulo do sistema.
+        // operadora identificada, 0303 ANATEL, faixa dedicada de central, rótulo do sistema
+        // ou número reprovado na verificação de origem.
         val shouldBlock = when {
             isExplicitlyAllowed                              -> false // liberado manualmente pelo usuário
             isManuallyBlocked                                -> true  // lista manual ou comunitária (assinante)
             isConfirmedExactSpam     && isSubscribed         -> true  // número exato confirmado na base (assinante)
-            blockIdentifiedCarrier                           -> true  // TIM/Vivo/Claro + toggle + acesso
+            blockIdentifiedCarrier                           -> true  // TIM/Vivo/Claro/Oi + toggle + acesso
             isAnatelTelemarketing    && blockTelemarketing   -> true  // 0303 ANATEL + toggle
             isConfirmedTelemarketing && blockTelemarketing   -> true  // base confirmada + toggle
             isSystemLabeledSpam      && blockTelemarketing   -> true  // label sistema + toggle
+            isSpoofedNumber          && blockTelemarketing   -> true  // número falsificado + toggle
             else                                             -> false
         }
 
@@ -158,6 +178,13 @@ class CallScannerService : CallScreeningService() {
         if (shouldBlock) showBlockedNotification(number, result)
         else if (PrefsHelper.isCallAlertsEnabled(this)) showAnalysisNotification(number, result)
     }
+
+    private fun isVerificationFailed(callDetails: Call.Details): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && try {
+            callDetails.callerNumberVerificationStatus == Connection.VERIFICATION_STATUS_FAILED
+        } catch (e: Exception) {
+            false
+        }
 
     // ── Notificação: ligação bloqueada ────────────────────────────────────────
     private fun showBlockedNotification(number: String, result: PhoneAnalyzer.Result) {

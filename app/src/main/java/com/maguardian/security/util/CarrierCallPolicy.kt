@@ -1,5 +1,6 @@
 package com.maguardian.security.util
 
+import java.text.Normalizer
 import java.util.Locale
 
 /** Identificação por nome ou número confirmado/relatado de operadora; não é evidência de fraude. */
@@ -46,12 +47,44 @@ object CarrierCallPolicy {
         "10621" to "CLARO"
     )
 
+    // Nome comercial ou razão social exibidos pela rede. Com o "Origem Verificada" da
+    // ANATEL (que substituiu a obrigatoriedade do 0303 em 2025) a chamada pode chegar
+    // com a razão social, ex.: "TELEFONICA BRASIL S.A." para a Vivo.
+    private val carrierNames = listOf(
+        "TIM" to "TIM",
+        "VIVO" to "VIVO",
+        "TELEFONICA" to "VIVO",
+        "CLARO" to "CLARO",
+        "NEXTEL" to "CLARO",
+        "OI" to "OI"
+    )
+
     private val carrierName = Regex(
-        """(?<![\p{L}\p{N}_])(?:TIM|VIVO|CLARO)(?![\p{L}\p{N}_])""",
+        """(?<![\p{L}\p{N}_])(?:${carrierNames.joinToString("|") { it.first }})(?![\p{L}\p{N}_])""",
         RegexOption.IGNORE_CASE
     )
 
     fun identifiedCarrier(displayName: String, number: String = ""): String? =
-        reportedCarrierNumbers[PrefsHelper.normalizeForBlock(number)]
-            ?: carrierName.find(displayName)?.value?.uppercase(Locale.ROOT)
+        reportedCarrierNumber(number) ?: carrierFromName(displayName)
+
+    private fun reportedCarrierNumber(number: String): String? {
+        reportedCarrierNumbers[PrefsHelper.normalizeForBlock(number)]?.let { return it }
+        // Códigos curtos (1056, 1058, 1052...) podem chegar com +55 ou com zero na frente.
+        val digits = number.filter { it.isDigit() }
+        val shortCode = when {
+            digits.startsWith("55") && digits.length in 5..7 -> digits.substring(2)
+            digits.startsWith("0") && digits.length in 4..6 -> digits.trimStart('0')
+            else -> return null
+        }
+        return if (shortCode.length in 3..5) reportedCarrierNumbers[shortCode] else null
+    }
+
+    private fun carrierFromName(displayName: String): String? {
+        if (displayName.isBlank()) return null
+        // "Telefônica" e "TELEFONICA" devem ser tratados igual.
+        val plain = Normalizer.normalize(displayName, Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        val found = carrierName.find(plain)?.value?.uppercase(Locale.ROOT) ?: return null
+        return carrierNames.firstOrNull { it.first == found }?.second ?: found
+    }
 }

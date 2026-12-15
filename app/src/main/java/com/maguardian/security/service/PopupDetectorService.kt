@@ -161,8 +161,12 @@ class PopupDetectorService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastForegroundPackage = ""
     private var lastForegroundTime = 0L
-    private val notifiedPackages = mutableSetOf<String>()
+    // Acessado pela main thread (detectPopup) e pelas threads de varredura/instalação.
+    private val notifiedPackages: MutableSet<String> =
+        java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     private val heuristicCounter = mutableMapOf<String, Int>()
+    // Evita varreduras iniciais simultâneas quando o serviço recebe vários starts seguidos.
+    private val startupScanRunning = java.util.concurrent.atomic.AtomicBoolean(false)
     private var catalogChecksActive = false
     private val catalogUpdateTask = object : Runnable {
         override fun run() {
@@ -202,6 +206,7 @@ class PopupDetectorService : Service() {
             Log.i(TAG, "📦 App instalado detectado pelo receptor dinâmico: $pkgName | substituindo=$isReplacing")
 
             Thread {
+              try {
                 // 1. Banco de malware exato
                 val malware = MalwareDatabase.isMalware(pkgName, this@PopupDetectorService)
                 if (malware != null) {
@@ -209,7 +214,7 @@ class PopupDetectorService : Service() {
                     notifiedPackages.add(pkgName)
                     PrefsHelper.saveThreat(this@PopupDetectorService, malware)
                     onThreatDetected(malware)
-                    sendBroadcast(Intent("com.maguardian.security.THREAT_DETECTED"))
+                    sendBroadcast(Intent("com.maguardian.security.THREAT_DETECTED").setPackage(packageName))
                     return@Thread
                 }
 
@@ -229,8 +234,12 @@ class PopupDetectorService : Service() {
                     notifiedPackages.add("heuristic:$pkgName")
                     PrefsHelper.saveThreat(this@PopupDetectorService, heuristic)
                     onThreatDetected(heuristic)
-                    sendBroadcast(Intent("com.maguardian.security.THREAT_DETECTED"))
+                    sendBroadcast(Intent("com.maguardian.security.THREAT_DETECTED").setPackage(packageName))
                 }
+              } catch (e: Exception) {
+                // Uma falha numa thread de fundo derrubava o processo e a proteção.
+                Log.e(TAG, "Erro ao verificar app instalado: $pkgName", e)
+              }
             }.start()
         }
     }
@@ -279,10 +288,24 @@ class PopupDetectorService : Service() {
         catalogChecksActive = true
         handler.removeCallbacks(catalogUpdateTask)
         handler.post(catalogUpdateTask)
+        // Cada start (abrir o app, boot, toggle) chamava post() de novo e empilhava
+        // mais um loop de 1 s. Mantém sempre um único loop de detecção.
+        handler.removeCallbacks(detectionRunnable)
         handler.post(detectionRunnable)
         Log.i(TAG, "Serviço iniciado — monitorando eventos de uso")
-        // Varredura dos apps já instalados em background
-        Thread { runStartupScan() }.start()
+        // Varredura dos apps já instalados em background (uma por vez)
+        if (startupScanRunning.compareAndSet(false, true)) {
+            Thread {
+                try {
+                    runStartupScan()
+                } catch (e: Exception) {
+                    // Uma falha numa thread de fundo derrubava o processo e a proteção.
+                    Log.e(TAG, "Erro na varredura inicial", e)
+                } finally {
+                    startupScanRunning.set(false)
+                }
+            }.start()
+        }
         return START_STICKY
     }
 
@@ -370,8 +393,8 @@ class PopupDetectorService : Service() {
         PrefsHelper.setLastScan(this, System.currentTimeMillis())
         PrefsHelper.incrementScanCount(this)
 
-        // Notifica a UI para atualizar a lista de ameaças
-        sendBroadcast(Intent("com.maguardian.security.THREAT_DETECTED"))
+        // Notifica a UI para atualizar a lista de ameaças (somente este app recebe)
+        sendBroadcast(Intent("com.maguardian.security.THREAT_DETECTED").setPackage(packageName))
         Log.i(TAG, "Varredura inicial concluída — $found ameaça(s) encontrada(s)")
     }
 
@@ -410,6 +433,12 @@ class PopupDetectorService : Service() {
                 usageEvents.getNextEvent(event)
 
                 if (event.eventType == foregroundEventType) {
+                    // A janela consultada (2 s) é maior que o intervalo do loop (1 s), então
+                    // o mesmo evento volta na consulta seguinte. Reprocessar um evento mais
+                    // antigo fazia o "tempo desde o último" retroceder e a mesma troca de app
+                    // era contada duas vezes na heurística de pop-up (falso positivo).
+                    if (event.timeStamp < lastForegroundTime &&
+                        lastForegroundTime - event.timeStamp <= DETECTION_INTERVAL_MS * 2) continue
                     val pkg = event.packageName
                     if (pkg == packageName) continue
                     if (PrefsHelper.isThreatKept(this, pkg)) {
@@ -565,7 +594,9 @@ class PopupDetectorService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(malware.packageName.hashCode(), notification)
 
+        // Sem setPackage, qualquer app instalado podia receber o nome e a gravidade da ameaça.
         sendBroadcast(Intent("com.maguardian.security.THREAT_DETECTED").apply {
+            setPackage(packageName)
             putExtra("packageName", malware.packageName)
             putExtra("appName", malware.appName)
             putExtra("severity", malware.severity)

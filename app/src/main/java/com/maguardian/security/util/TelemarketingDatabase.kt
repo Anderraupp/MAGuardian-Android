@@ -8,7 +8,7 @@ package com.maguardian.security.util
  *         reclameaqui.com.br e bases ANATEL de prefixos homologados.
  *
  * Estrutura de verificação (da mais específica para a mais geral):
- *   0. Prefixo 0303 (ANATEL obrigatório telemarketing) → confidence 92
+ *   0. Prefixo 0303 (código ANATEL de telemarketing) → confidence 92
  *   1. Número exato → confidence 85
  *   2. Prefixo de 7 dígitos (DDD + 5 digits) → confidence 70
  *   3. Prefixo de 6 dígitos (DDD + 4 digits) → confidence 55
@@ -660,20 +660,29 @@ object TelemarketingDatabase {
     // ════════════════════════════════════════════════════════════════════════
     // FUNÇÃO PRINCIPAL DE VERIFICAÇÃO
     // ════════════════════════════════════════════════════════════════════════
-    fun check(rawNumber: String, callerName: String = ""): Match {
-        val digits = rawNumber.replace("[^0-9]".toRegex(), "")
-
-        // ── 0. Prefixo 0303 — ANATEL obriga TODA central de telemarketing ativo ──
-        // Resolução ANATEL 632: qualquer empresa que faça telemarketing ativo DEVE
-        // usar numeração iniciada em 0303. Ligação com esse prefixo = telemarketing.
-        val isAnatel0303 = (digits.startsWith("0303") && digits.length >= 10) ||
+    /**
+     * Número com o código 0303 de telemarketing, em qualquer formato que a rede entregue:
+     * 0303..., +55 0303..., +55 303... e também "303xxxxxxx" (10 dígitos, sem o zero).
+     * Não existe DDD 30 no Brasil, então "303" + 7 dígitos nunca é um fixo ou celular comum.
+     */
+    fun isAnatel0303(rawNumber: String): Boolean {
+        val digits = rawNumber.filter { it.isDigit() }
+        if ((digits.startsWith("0303") && digits.length >= 10) ||
             (digits.startsWith("550303") && digits.length >= 12) ||
-            (digits.startsWith("55303") && digits.length >= 11)
-        if (isAnatel0303) {
+            (digits.startsWith("55303") && digits.length >= 11)) return true
+        val normalized = PrefsHelper.normalizeForBlock(rawNumber)
+        return normalized.length == 10 && normalized.startsWith("303")
+    }
+
+    fun check(rawNumber: String, callerName: String = ""): Match {
+        // ── 0. Prefixo 0303 — código de telemarketing ativo ──
+        // A ANATEL deixou de exigir o 0303 em ago/2025 (substituído pelo "Origem
+        // Verificada"), mas muitas centrais continuam usando: ligação com 0303 = telemarketing.
+        if (isAnatel0303(rawNumber)) {
             return Match(
                 matched    = true,
                 confidence = 92,
-                reason     = "Prefixo 0303 — ANATEL exige este código para TODA empresa de telemarketing ativo no Brasil"
+                reason     = "Prefixo 0303 — código da ANATEL para ligações de telemarketing"
             )
         }
 

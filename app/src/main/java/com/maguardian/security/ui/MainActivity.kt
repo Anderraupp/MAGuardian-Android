@@ -314,19 +314,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showUpdateDialog(info: AppUpdateInfo) {
+        // A resposta do Google Play pode chegar depois que a tela foi fechada:
+        // abrir um diálogo numa Activity destruída derruba o app (BadTokenException).
+        if (isFinishing || isDestroyed) return
         android.app.AlertDialog.Builder(this)
             .setTitle("🔄 Nova Atualização Disponível")
             .setMessage("Uma nova versão do M&A Guardian está disponível com melhorias e correções de segurança. Deseja atualizar agora?")
             .setPositiveButton("Atualizar Agora") { _, _ ->
-                appUpdateManager.startUpdateFlowForResult(
-                    info, AppUpdateType.FLEXIBLE, this, REQ_APP_UPDATE
-                )
+                try {
+                    appUpdateManager.startUpdateFlowForResult(
+                        info, AppUpdateType.FLEXIBLE, this, REQ_APP_UPDATE
+                    )
+                } catch (e: Exception) {
+                    // Informação de atualização expirada/já usada ou Play indisponível.
+                    Log.w(TAG, "Não foi possível iniciar a atualização", e)
+                    Toast.makeText(this, "Não foi possível iniciar a atualização. Tente pela Play Store.", Toast.LENGTH_LONG).show()
+                }
             }
             .setNegativeButton("Depois", null)
             .show()
     }
 
     private fun showInstallSnackbar() {
+        if (isFinishing || isDestroyed) return
         Snackbar.make(
             findViewById(android.R.id.content),
             "✅ Atualização baixada! Reinicie para aplicar.",
@@ -961,6 +971,9 @@ class MainActivity : AppCompatActivity() {
             val totalFreed = if (totalBefore > totalAfter) totalBefore - totalAfter else ownFreed
 
             runOnUiThread {
+                // A limpeza roda em segundo plano; se a tela foi fechada nesse meio-tempo,
+                // mostrar o diálogo de resultado derrubava o app.
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 btnCleanCache.isEnabled = true
                 btnCleanCache.text = "Limpar Cache"
                 tvCacheSize.text = when {
@@ -983,23 +996,18 @@ class MainActivity : AppCompatActivity() {
                     // Android 9+: limpa cache de TODOS os apps via diálogo do sistema (1 clique)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         builder.setPositiveButton("Limpar Tudo Agora") { _, _ ->
-                            try {
-                                startActivity(Intent(StorageManager.ACTION_CLEAR_APP_CACHE))
-                            } catch (e: Exception) {
-                                try {
-                                    startActivity(Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
-                                } catch (ex: Exception) {
-                                    startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
-                                }
-                            }
+                            openSystemScreen(
+                                Intent(StorageManager.ACTION_CLEAR_APP_CACHE),
+                                Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS),
+                                Intent(android.provider.Settings.ACTION_SETTINGS)
+                            )
                         }
                     } else {
                         builder.setPositiveButton("Abrir Configurações") { _, _ ->
-                            try {
-                                startActivity(Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
-                            } catch (e: Exception) {
-                                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
-                            }
+                            openSystemScreen(
+                                Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS),
+                                Intent(android.provider.Settings.ACTION_SETTINGS)
+                            )
                         }
                     }
                     builder.show()
@@ -1043,11 +1051,14 @@ class MainActivity : AppCompatActivity() {
                     "Sem ela, a análise fica apenas na barra de notificações."
                 )
                 .setPositiveButton("Conceder permissão") { _, _ ->
-                    startActivity(
+                    // Alguns aparelhos (ex.: Android Go) não têm esta tela: abrir direto
+                    // derrubava o app. Cai para os detalhes do app nas Configurações.
+                    openSystemScreen(
                         android.content.Intent(
                             android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             android.net.Uri.parse("package:$packageName")
-                        )
+                        ),
+                        appDetailsSettingsIntent()
                     )
                 }
                 .setNegativeButton("Agora não", null)
@@ -1067,12 +1078,13 @@ class MainActivity : AppCompatActivity() {
                         "Toque em \"Ativar\" e ligue a opção \"Exibir como tela cheia\" para o M&A Guardian."
                     )
                     .setPositiveButton("Ativar") { _, _ ->
-                        startActivity(
+                        openSystemScreen(
                             android.content.Intent(
                                 @Suppress("NewApi")
                                 android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
                                 android.net.Uri.parse("package:$packageName")
-                            )
+                            ),
+                            appDetailsSettingsIntent()
                         )
                     }
                     .setNegativeButton("Agora não", null)
@@ -1098,7 +1110,10 @@ class MainActivity : AppCompatActivity() {
                     .setTitle("📞 Proteção de Ligações")
                     .setMessage("A proteção de ligações está ativa.\n\nPara desativar, acesse as configurações do sistema e remova o M&A Guardian como app de triagem de chamadas.")
                     .setPositiveButton("Abrir Configurações") { _, _ ->
-                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                        openSystemScreen(
+                            Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                            Intent(android.provider.Settings.ACTION_SETTINGS)
+                        )
                     }
                     .setNegativeButton("Cancelar", null)
                     .show()
@@ -1140,6 +1155,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Abre a primeira tela do sistema disponível. Nem todo aparelho tem todas as telas
+     * de Configurações; um startActivity direto lançava ActivityNotFoundException e
+     * fechava o app.
+     */
+    private fun openSystemScreen(vararg intents: Intent) {
+        for (intent in intents) {
+            try {
+                startActivity(intent)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "Tela do sistema indisponível: ${intent.action}", e)
+            }
+        }
+        Toast.makeText(this, "Não foi possível abrir esta tela do Android neste aparelho.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun appDetailsSettingsIntent() = Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", packageName, null)
+    )
+
     private fun showCallScannerFallbackDialog() {
         android.app.AlertDialog.Builder(this)
             .setTitle("📞 Proteção de Ligações")
@@ -1149,7 +1186,10 @@ class MainActivity : AppCompatActivity() {
                 "Configurações → Apps → App de telefone padrão → Identificador de chamadas e spam → M&A Guardian"
             )
             .setPositiveButton("Abrir Configurações") { _, _ ->
-                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                openSystemScreen(
+                    Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                    Intent(android.provider.Settings.ACTION_SETTINGS)
+                )
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -1663,8 +1703,13 @@ class MainActivity : AppCompatActivity() {
                 startPulse(R.id.layoutNotifWarning)
                 btnNotifPermission.setOnClickListener {
                     // Tenta pedir a permissão; se já negada antes, o Android redireciona
-                    // automaticamente para as configurações do app
-                    if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                    // automaticamente para as configurações do app.
+                    // shouldShowRequestPermissionRationale também é false quando a permissão
+                    // NUNCA foi pedida (ex.: usuário tocou "Agora não" no aviso inicial);
+                    // nesse caso o botão levava às Configurações em vez de mostrar o pedido.
+                    if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) ||
+                        !PrefsHelper.hasPromptedNotifPermission(this)) {
+                        PrefsHelper.setNotifPermissionPrompted(this)
                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
                         // Usuário marcou "Não perguntar novamente" — abre Configurações do app
@@ -1947,6 +1992,7 @@ class MainActivity : AppCompatActivity() {
                 "Deseja receber esses alertas?"
             )
             .setPositiveButton("Sim, ativar") { _, _ ->
+                PrefsHelper.setNotifPermissionPrompted(this)
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             .setNegativeButton("Agora não", null)

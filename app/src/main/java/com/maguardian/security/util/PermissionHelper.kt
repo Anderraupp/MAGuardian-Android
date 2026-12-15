@@ -50,7 +50,21 @@ object PermissionHelper {
         val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
-        ctx.startActivity(intent)
+        try {
+            ctx.startActivity(intent)
+        } catch (e: Exception) {
+            // Alguns fabricantes não expõem esta tela: abrir direto fechava o app.
+            try {
+                ctx.startActivity(Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", ctx.packageName, null)
+                ).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK })
+            } catch (_: Exception) {
+                android.widget.Toast.makeText(ctx,
+                    "Abra Configurações → Apps → Acesso especial → Acesso ao uso e ative o M&A Guardian.",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     fun openAccessibilitySettings(ctx: Context) {

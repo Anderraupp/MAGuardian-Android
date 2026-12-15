@@ -26,6 +26,8 @@ class BillingManager(
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var connecting = false
+    // Tokens já confirmados (ou em confirmação) nesta instância: evita repetir o acknowledge.
+    private val acknowledgedTokens = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     val billingClient: BillingClient = BillingClient.newBuilder(context)
         .setListener(this)
@@ -126,6 +128,12 @@ class BillingManager(
                 if (continuation.isActive) continuation.resume(billingResult to purchaseList)
             }
         }
+        // O Google Play reembolsa e cancela automaticamente, após 3 dias, uma assinatura
+        // que nunca foi confirmada. Se o app fechou ou a rede caiu logo após a compra,
+        // o acknowledge de onPurchasesUpdated não aconteceu: confirma aqui na revalidação.
+        if (result.first.responseCode == BillingClient.BillingResponseCode.OK) {
+            result.second.forEach { acknowledgeIfNeeded(it) }
+        }
         return withContext(Dispatchers.Main) {
             applyStatusQueryResult(result.first, result.second)
         }
@@ -177,12 +185,7 @@ class BillingManager(
     override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
         when (result.responseCode) {
             BillingClient.BillingResponseCode.OK -> {
-                purchases?.forEach { purchase ->
-                    if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED
-                        && !purchase.isAcknowledged) {
-                        scope.launch { acknowledge(purchase) }
-                    }
-                }
+                purchases?.forEach { purchase -> acknowledgeIfNeeded(purchase) }
                 scope.launch { refreshStatus() }
             }
             BillingClient.BillingResponseCode.USER_CANCELED ->
@@ -193,6 +196,13 @@ class BillingManager(
     }
 
     // ── Confirmação (acknowledge) ─────────────────────────────────────────────
+
+    private fun acknowledgeIfNeeded(purchase: Purchase) {
+        if (purchase.purchaseState != Purchase.PurchaseState.PURCHASED || purchase.isAcknowledged) return
+        // Um token por vez; se a confirmação falhar, o token é liberado para nova tentativa.
+        if (!acknowledgedTokens.add(purchase.purchaseToken)) return
+        scope.launch { acknowledge(purchase) }
+    }
 
     private suspend fun acknowledge(purchase: Purchase) {
         val params = AcknowledgePurchaseParams.newBuilder()
@@ -206,6 +216,10 @@ class BillingManager(
         if (result.responseCode == BillingClient.BillingResponseCode.OK) {
             Log.i(TAG, "Compra confirmada: ${purchase.products}")
             refreshStatus()
+        } else {
+            Log.w(TAG, "Falha ao confirmar compra (${result.responseCode}): ${result.debugMessage}")
+            // Permite nova tentativa na próxima revalidação (onResume / reconexão).
+            acknowledgedTokens.remove(purchase.purchaseToken)
         }
     }
 
